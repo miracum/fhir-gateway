@@ -13,7 +13,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
-import org.springframework.retry.support.RetryTemplate;
+import org.springframework.core.retry.RetryTemplate;
 import org.springframework.stereotype.Service;
 
 @Service
@@ -51,8 +51,8 @@ public class FhirPseudonymizer {
 
     return DE_IDENTIFICATION_DURATION_TIMER.record(
         () ->
-            retryTemplate.execute(
-                ctx ->
+            retryTemplate.invoke(
+                () ->
                     client
                         .operation()
                         .onServer()

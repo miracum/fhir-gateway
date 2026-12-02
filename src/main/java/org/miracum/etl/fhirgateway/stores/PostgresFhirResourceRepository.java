@@ -18,8 +18,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
+import org.springframework.core.retry.RetryTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.retry.support.RetryTemplate;
 import org.springframework.stereotype.Component;
 
 @Component
@@ -89,8 +89,8 @@ public class PostgresFhirResourceRepository implements FhirResourceRepository {
     if (!insertValues.isEmpty()) {
       INSERT_DURATION_TIMER.record(
           () ->
-              retryTemplate.execute(
-                  (context) ->
+              retryTemplate.invoke(
+                  () ->
                       dataSinkTemplate.batchUpdate(
                           "INSERT INTO resources (fhir_id, type, data)"
                               + "VALUES (?, ?, ?::json)"
@@ -113,8 +113,8 @@ public class PostgresFhirResourceRepository implements FhirResourceRepository {
     if (!deleteValues.isEmpty()) {
       DELETE_DURATION_TIMER.record(
           () ->
-              retryTemplate.execute(
-                  (context) ->
+              retryTemplate.invoke(
+                  () ->
                       dataSinkTemplate.batchUpdate(
                           "UPDATE resources "
                               + "SET last_updated_at = NOW(), is_deleted = true "

@@ -9,16 +9,14 @@ import ca.uhn.fhir.rest.client.exceptions.FhirClientConnectionException;
 import ca.uhn.fhir.rest.client.interceptor.BasicAuthInterceptor;
 import ca.uhn.fhir.rest.server.exceptions.BaseServerResponseException;
 import ca.uhn.fhir.rest.server.exceptions.InternalErrorException;
-import ca.uhn.fhir.rest.server.exceptions.ResourceNotFoundException;
-import ca.uhn.fhir.rest.server.exceptions.ResourceVersionConflictException;
+import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.Metrics;
 import io.micrometer.core.instrument.binder.okhttp3.OkHttpMetricsEventListener;
 import java.io.IOException;
-import java.util.HashMap;
-import java.util.Objects;
+import java.time.Duration;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Predicate;
 import okhttp3.ConnectionPool;
 import okhttp3.Interceptor;
 import okhttp3.MediaType;
@@ -29,6 +27,7 @@ import okhttp3.Response;
 import okio.BufferedSink;
 import okio.GzipSink;
 import okio.Okio;
+import org.jspecify.annotations.Nullable;
 import org.miracum.etl.fhirgateway.config.FhirClientTimeoutConfig;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -36,17 +35,14 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.boot.restclient.RestTemplateBuilder;
-import org.springframework.classify.BinaryExceptionClassifier;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Primary;
-import org.springframework.retry.RetryCallback;
-import org.springframework.retry.RetryContext;
-import org.springframework.retry.RetryListener;
-import org.springframework.retry.backoff.ExponentialRandomBackOffPolicy;
-import org.springframework.retry.policy.SimpleRetryPolicy;
-import org.springframework.retry.support.RetryTemplate;
-import org.springframework.web.client.HttpClientErrorException;
+import org.springframework.core.retry.RetryListener;
+import org.springframework.core.retry.RetryPolicy;
+import org.springframework.core.retry.RetryState;
+import org.springframework.core.retry.RetryTemplate;
+import org.springframework.core.retry.Retryable;
 import org.springframework.web.client.HttpServerErrorException;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestTemplate;
@@ -59,9 +55,10 @@ public class AppConfig {
 
   private static final Set<Integer> TRANSIENT_HTTP_STATUS_CODES = Set.of(502, 503, 504);
 
-  private static final AtomicInteger batchUpdateFailed =
-      Metrics.globalRegistry.gauge(
-          "fhirgateway.postgres.batchupdate.errors.total", new AtomicInteger(0));
+  private static final long INDEFINITELY = Long.MAX_VALUE;
+
+  // i.e. 5 attempts in total
+  private static final long MAX_RETRIES_WITHOUT_KAFKA = 4;
 
   @Bean
   FhirContext fhirContext(
@@ -116,39 +113,99 @@ public class AppConfig {
   }
 
   @Bean
-  public RestTemplate restTemplate(RestTemplateBuilder builder) {
-    return builder.build();
+  public RestTemplate restTemplate(
+      RestTemplateBuilder builder,
+      @Value("${services.loinc.conversions.client-timeouts.connect}") Duration connectTimeout,
+      @Value("${services.loinc.conversions.client-timeouts.read}") Duration readTimeout) {
+    // without them, a hung LOINC conversion service would block processing forever, as the
+    // request would neither complete nor fail and so never be retried
+    return builder.connectTimeout(connectTimeout).readTimeout(readTimeout).build();
   }
 
+  /** Retries calls to the pseudonymizer and the LOINC conversion service. */
   @Bean
   @Primary
   @Qualifier("restRetryTemplate")
   public RetryTemplate retryTemplate(@Value("${services.kafka.enabled}") boolean isKafkaEnabled) {
-    var retryTemplate = new RetryTemplate();
+    return retryTemplate(
+        "HTTP request", maxRetries(isKafkaEnabled), AppConfig::isRetryableRestFailure, null);
+  }
 
-    var backOffPolicy = new ExponentialRandomBackOffPolicy();
-    backOffPolicy.setInitialInterval(5_000); // 5 seconds
-    backOffPolicy.setMaxInterval(300_000); // 5 minutes
+  @Bean
+  @Qualifier("fhirServerRetryTemplate")
+  @ConditionalOnExpression("${services.fhirServer.enabled}")
+  public RetryTemplate fhirServerRetryTemplate(
+      @Value("${services.kafka.enabled}") boolean isKafkaEnabled) {
+    return retryTemplate(
+        "Sending the bundle to the FHIR server",
+        maxRetries(isKafkaEnabled),
+        AppConfig::isRetryableRestFailure,
+        Metrics.counter("fhirgateway.fhirserver.transact.errors"));
+  }
 
-    retryTemplate.setBackOffPolicy(backOffPolicy);
+  @Bean
+  @Qualifier("databaseRetryTemplate")
+  @ConditionalOnExpression("${services.psql.enabled}")
+  public RetryTemplate databaseRetryTemplate(
+      @Value("${services.kafka.enabled}") boolean isKafkaEnabled) {
+    return retryTemplate(
+        "Database operation",
+        maxRetries(isKafkaEnabled),
+        throwable -> true,
+        Metrics.counter("fhirgateway.postgres.batchupdate.errors"));
+  }
 
-    var maxAttempts = isKafkaEnabled ? Integer.MAX_VALUE : 5;
+  @Bean
+  @Qualifier("kafkaRetryTemplate")
+  @ConditionalOnExpression("${services.kafka.store-from-api.enabled}")
+  public RetryTemplate kafkaRetryTemplate() {
+    return retryTemplate("Producing to Kafka", INDEFINITELY, throwable -> true, null);
+  }
 
-    retryTemplate.setRetryPolicy(new SimpleRetryPolicy(maxAttempts, restRetryClassifier()));
+  /**
+   * When consuming from Kafka, failures are retried indefinitely instead of moving on to the next
+   * message, so a temporarily unavailable service doesn't cause messages to be skipped.
+   */
+  static long maxRetries(boolean isKafkaEnabled) {
+    return isKafkaEnabled ? INDEFINITELY : MAX_RETRIES_WITHOUT_KAFKA;
+  }
 
-    retryTemplate.registerListener(
+  static RetryTemplate retryTemplate(
+      String operation,
+      long maxRetries,
+      Predicate<Throwable> isRetryable,
+      @Nullable Counter failedAttempts) {
+    var policy =
+        RetryPolicy.builder()
+            .maxRetries(maxRetries)
+            .delay(Duration.ofSeconds(5))
+            .jitter(Duration.ofSeconds(2))
+            .multiplier(2)
+            .maxDelay(Duration.ofMinutes(5))
+            .predicate(isRetryable)
+            .build();
+
+    var retryTemplate = new RetryTemplate(policy);
+    retryTemplate.setRetryListener(
         new RetryListener() {
           @Override
-          public <T, E extends Throwable> void onError(
-              RetryContext context, RetryCallback<T, E> callback, Throwable throwable) {
+          public void onRetryableExecution(
+              RetryPolicy retryPolicy, Retryable<?> retryable, RetryState state) {
+            if (state.isSuccessful()) {
+              return;
+            }
+            var lastException = state.getLastException();
             LOG.warn(
-                "HTTP Error occurred: {}. Retrying {} out of {}",
-                throwable.getMessage(),
-                kv("attempt", context.getRetryCount()),
-                kv("maxAttempts", maxAttempts));
+                "{} failed: {}. Attempt {} of at most {}",
+                operation,
+                lastException == null ? "unknown error" : lastException.getMessage(),
+                kv("attempt", state.getRetryCount() + 1),
+                kv("maxAttempts", maxRetries == INDEFINITELY ? "unlimited" : maxRetries + 1));
+            if (failedAttempts != null) {
+              failedAttempts.increment();
+            }
           }
         });
-
     return retryTemplate;
   }
 
@@ -158,94 +215,17 @@ public class AppConfig {
    * value its pseudonymization service rejects - propagates, so the message ends up in the dead
    * letter topic instead of blocking its partition.
    */
-  static BinaryExceptionClassifier restRetryClassifier() {
-    var retryableExceptions = new HashMap<Class<? extends Throwable>, Boolean>();
-    retryableExceptions.put(HttpClientErrorException.class, false);
-    retryableExceptions.put(HttpServerErrorException.class, true);
-    retryableExceptions.put(ResourceAccessException.class, true);
-    retryableExceptions.put(FhirClientConnectionException.class, true);
-    retryableExceptions.put(ResourceNotFoundException.class, false);
-    retryableExceptions.put(ResourceVersionConflictException.class, false);
-    retryableExceptions.put(InternalErrorException.class, true);
-
-    return new BinaryExceptionClassifier(retryableExceptions, false) {
-      @Override
-      public Boolean classify(Throwable throwable) {
-        // HAPI has no dedicated exception for these, they surface as an
-        // UnclassifiedServerFailureException, so are told apart by their status code instead.
-        if (throwable instanceof BaseServerResponseException exc
-            && TRANSIENT_HTTP_STATUS_CODES.contains(exc.getStatusCode())) {
-          return true;
-        }
-        return super.classify(throwable);
-      }
-    };
-  }
-
-  @Bean
-  @Qualifier("databaseRetryTemplate")
-  @ConditionalOnExpression("${services.psql.enabled}")
-  public RetryTemplate databaseRetryTemplate(
-      @Value("${services.kafka.enabled}") boolean isKafkaEnabled) {
-    var retryTemplate = new RetryTemplate();
-
-    var backOffPolicy = new ExponentialRandomBackOffPolicy();
-    backOffPolicy.setInitialInterval(5_000); // 5 seconds
-    backOffPolicy.setMaxInterval(300_000); // 5 minutes
-
-    var maxAttempts = isKafkaEnabled ? Integer.MAX_VALUE : 5;
-
-    retryTemplate.setRetryPolicy(new SimpleRetryPolicy(maxAttempts));
-
-    retryTemplate.registerListener(
-        new RetryListener() {
-          @Override
-          public <T, E extends Throwable> void onError(
-              RetryContext context, RetryCallback<T, E> callback, Throwable throwable) {
-            LOG.warn(
-                "Database Error occurred: {}. Retrying {} out of {}",
-                throwable.getMessage(),
-                kv("attempt", context.getRetryCount()),
-                kv("maxAttempts", maxAttempts));
-
-            Objects.requireNonNull(batchUpdateFailed).incrementAndGet();
-          }
-        });
-
-    return retryTemplate;
-  }
-
-  @Bean
-  @Qualifier("kafkaRetryTemplate")
-  @ConditionalOnExpression("${services.kafka.store-from-api.enabled}")
-  public RetryTemplate kafkaRetryTemplate() {
-    var retryTemplate = new RetryTemplate();
-
-    var backOffPolicy = new ExponentialRandomBackOffPolicy();
-    backOffPolicy.setInitialInterval(5_000); // 5 seconds
-    backOffPolicy.setMaxInterval(300_000); // 5 minutes
-
-    retryTemplate.setBackOffPolicy(backOffPolicy);
-
-    var retryableExceptions = new HashMap<Class<? extends Throwable>, Boolean>();
-
-    var maxAttempts = Integer.MAX_VALUE;
-    retryTemplate.setRetryPolicy(new SimpleRetryPolicy(maxAttempts, retryableExceptions));
-
-    retryTemplate.registerListener(
-        new RetryListener() {
-          @Override
-          public <T, E extends Throwable> void onError(
-              RetryContext context, RetryCallback<T, E> callback, Throwable throwable) {
-            LOG.warn(
-                "Error occurred when producing to Kafka: {}. Retrying {} out of {}",
-                throwable.getMessage(),
-                kv("attempt", context.getRetryCount()),
-                kv("maxAttempts", maxAttempts));
-          }
-        });
-
-    return retryTemplate;
+  static boolean isRetryableRestFailure(Throwable throwable) {
+    // HAPI has no dedicated exception for these, they surface as an
+    // UnclassifiedServerFailureException, so are told apart by their status code instead.
+    if (throwable instanceof BaseServerResponseException exc
+        && TRANSIENT_HTTP_STATUS_CODES.contains(exc.getStatusCode())) {
+      return true;
+    }
+    return throwable instanceof HttpServerErrorException
+        || throwable instanceof ResourceAccessException
+        || throwable instanceof FhirClientConnectionException
+        || throwable instanceof InternalErrorException;
   }
 
   // <https://github.com/square/okhttp/blob/master/samples/guide/src/main/java/okhttp3/recipes/RequestBodyCompression.java>

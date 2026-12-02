@@ -2,13 +2,12 @@ package org.miracum.etl.fhirgateway.processors;
 
 import static net.logstash.logback.argument.StructuredArguments.kv;
 
-import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.Metrics;
 import io.micrometer.core.instrument.Timer;
 import java.net.URI;
 import java.time.Duration;
-import java.util.HashMap;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import org.hl7.fhir.r4.model.Coding;
 import org.hl7.fhir.r4.model.Observation;
@@ -19,8 +18,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
-import org.springframework.data.util.Pair;
-import org.springframework.retry.support.RetryTemplate;
+import org.springframework.core.retry.RetryTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestTemplate;
 import org.springframework.web.util.UriComponentsBuilder;
@@ -39,7 +37,6 @@ public class LoincHarmonizer {
           .register(Metrics.globalRegistry);
   private static final String CONVERSION_ERROR_METRIC_NAME =
       "fhirgateway.loinc.conversion.errors.total";
-  private static final HashMap<String, Counter> metricsLookup = new HashMap<>();
 
   private final RestTemplate restTemplate;
   private final URI loincConverterBaseUri;
@@ -66,9 +63,7 @@ public class LoincHarmonizer {
 
   private Observation harmonizeObservation(final Observation originalObservation) {
     var loincCode =
-        originalObservation.getCode().getCoding().stream()
-            .filter(obs -> obs.getSystem().equals(fhirSystems.getLoinc()))
-            .findFirst();
+        originalObservation.getCode().getCoding().stream().filter(this::isLoinc).findFirst();
 
     var harmonized = originalObservation.copy();
 
@@ -85,15 +80,15 @@ public class LoincHarmonizer {
       var result = getHarmonizedQuantity(originalObservation.getValueQuantity(), originalCode);
 
       if (result.isPresent()) {
-        harmonized.setValue(result.get().getFirst());
-        Pair<Quantity, LoincConversion> finalResult = result.get();
+        var conversion = result.get().conversion();
+        harmonized.setValue(result.get().quantity());
         harmonized.getCode().getCoding().stream()
-            .filter(obs -> obs.getSystem().equals(fhirSystems.getLoinc()))
+            .filter(this::isLoinc)
             .findFirst()
             .ifPresent(
                 loinc -> {
-                  loinc.setCode(finalResult.getSecond().getLoinc());
-                  loinc.setDisplay(finalResult.getSecond().getDisplay());
+                  loinc.setCode(conversion.loinc());
+                  loinc.setDisplay(conversion.display());
                 });
       }
 
@@ -108,9 +103,7 @@ public class LoincHarmonizer {
 
           result = getHarmonizedQuantity(rangeLow, originalCode);
 
-          result.ifPresent(
-              quantityLoincConversionPair ->
-                  rangeComponent.setLow(quantityLoincConversionPair.getFirst()));
+          result.ifPresent(harmonizedLow -> rangeComponent.setLow(harmonizedLow.quantity()));
         }
 
         if (rangeComponent.hasHigh()) {
@@ -118,9 +111,7 @@ public class LoincHarmonizer {
 
           result = getHarmonizedQuantity(rangeHigh, originalCode);
 
-          result.ifPresent(
-              quantityLoincConversionPair ->
-                  rangeComponent.setHigh(quantityLoincConversionPair.getFirst()));
+          result.ifPresent(harmonizedHigh -> rangeComponent.setHigh(harmonizedHigh.quantity()));
         }
       }
     } catch (Exception exc) {
@@ -131,11 +122,12 @@ public class LoincHarmonizer {
           kv("code", originalObservation.getValueQuantity().getCode()),
           exc);
 
-      var unitcode = originalObservation.getValueQuantity().getCode();
-      metricsLookup.putIfAbsent(
-          unitcode,
-          Metrics.globalRegistry.counter(CONVERSION_ERROR_METRIC_NAME, "unitcode", unitcode));
-      metricsLookup.get(unitcode).increment();
+      // the registry returns the already registered counter for the same name and tags
+      Metrics.counter(
+              CONVERSION_ERROR_METRIC_NAME,
+              "unitcode",
+              originalObservation.getValueQuantity().getCode())
+          .increment();
 
       if (this.failOnError) {
         throw exc;
@@ -147,8 +139,14 @@ public class LoincHarmonizer {
     return harmonized;
   }
 
-  private Optional<Pair<Quantity, LoincConversion>> getHarmonizedQuantity(
-      Quantity input, String loincCode) {
+  // codings don't need to have a system, so it is compared null-safely
+  private boolean isLoinc(Coding coding) {
+    return Objects.equals(fhirSystems.loinc(), coding.getSystem());
+  }
+
+  private record HarmonizedQuantity(Quantity quantity, LoincConversion conversion) {}
+
+  private Optional<HarmonizedQuantity> getHarmonizedQuantity(Quantity input, String loincCode) {
 
     var requestUrl =
         UriComponentsBuilder.fromUri(loincConverterBaseUri)
@@ -160,8 +158,8 @@ public class LoincHarmonizer {
             .toUriString();
 
     var response =
-        retryTemplate.execute(
-            ctx -> {
+        retryTemplate.invoke(
+            () -> {
               var templateVars =
                   Map.of("loinc", loincCode, "unit", input.getCode(), "value", input.getValue());
               log.debug(
@@ -174,13 +172,13 @@ public class LoincHarmonizer {
       throw new RuntimeException("LOINC conversion service returned empty result.");
     }
 
-    if (response.getValue() != null && response.getUnit() != null && response.getLoinc() != null) {
+    if (response.value() != null && response.unit() != null && response.loinc() != null) {
       var quantity = new Quantity();
-      quantity.setValue(response.getValue());
-      quantity.setUnit(response.getUnit());
-      quantity.setCode(response.getUnit());
+      quantity.setValue(response.value());
+      quantity.setUnit(response.unit());
+      quantity.setCode(response.unit());
       quantity.setSystem(input.getSystem());
-      return Optional.of(Pair.of(quantity, response));
+      return Optional.of(new HarmonizedQuantity(quantity, response));
     }
 
     return Optional.empty();

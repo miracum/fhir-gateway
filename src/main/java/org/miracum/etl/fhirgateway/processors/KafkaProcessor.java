@@ -7,7 +7,6 @@ import java.util.Optional;
 import java.util.function.Function;
 import java.util.regex.Pattern;
 import org.apache.commons.codec.digest.HmacUtils;
-import org.apache.commons.lang3.StringUtils;
 import org.hl7.fhir.r4.model.Bundle;
 import org.hl7.fhir.r4.model.Resource;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
@@ -47,11 +46,6 @@ public class KafkaProcessor extends BaseKafkaProcessor {
   @Bean
   Function<Message<Resource>, Message<Bundle>> process() {
     return message -> {
-      if (message == null) {
-        LOG.warn("message is null. Ignoring.");
-        return null;
-      }
-
       var processed = super.process(message);
       if (processed == null) {
         return null;
@@ -80,8 +74,7 @@ public class KafkaProcessor extends BaseKafkaProcessor {
   }
 
   private Optional<String> computeOutputTopicFromInputTopic(String inputTopic) {
-    if (StringUtils.isNotBlank(generateTopicMatchExpression)
-        && StringUtils.isNotBlank(generateTopicReplacement)) {
+    if (!generateTopicMatchExpression.isBlank() && !generateTopicReplacement.isBlank()) {
       var outputTopic = topicPattern.matcher(inputTopic).replaceFirst(generateTopicReplacement);
 
       LOG.debug(

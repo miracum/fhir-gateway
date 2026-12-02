@@ -89,11 +89,12 @@ services:
       url: ""
       enabled: false
       failOnError: false
+      client-timeouts:
+        connect: 10s
+        read: 30s
   pseudonymizer:
     enabled: false
     url: ""
-    request-compression:
-      enabled: false
     client-timeouts:
       call: 120s
       read: 120s

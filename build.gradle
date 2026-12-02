@@ -25,28 +25,36 @@ ext {
     set('hapiVersion', '8.10.0')
 }
 
+configurations {
+    mockitoAgent
+}
+
 dependencies {
     implementation "ca.uhn.hapi.fhir:hapi-fhir-base:${hapiVersion}"
     implementation "ca.uhn.hapi.fhir:hapi-fhir-client:${hapiVersion}"
     implementation "ca.uhn.hapi.fhir:hapi-fhir-structures-r4:${hapiVersion}"
     implementation "ca.uhn.hapi.fhir:hapi-fhir-client-okhttp:${hapiVersion}"
     implementation 'net.logstash.logback:logstash-logback-encoder:9.0'
-    implementation 'io.micrometer:micrometer-core:1.17.0'
-    implementation 'io.micrometer:micrometer-registry-prometheus:1.17.0'
+    implementation 'commons-codec:commons-codec'
+    implementation 'io.micrometer:micrometer-core'
+    implementation 'io.micrometer:micrometer-registry-prometheus'
     implementation 'org.miracum:kafka-fhir-serializer:3.0.0'
     implementation 'org.springframework.boot:spring-boot-starter-actuator'
-    implementation 'org.springframework.boot:spring-boot-starter-data-jdbc'
+    implementation 'org.springframework.boot:spring-boot-starter-jdbc'
     implementation 'org.springframework.boot:spring-boot-starter-web'
     implementation 'org.springframework.cloud:spring-cloud-stream'
     implementation 'org.springframework.cloud:spring-cloud-stream-binder-kafka'
     implementation 'org.springframework.kafka:spring-kafka'
-    implementation 'org.springframework.retry:spring-retry'
 
     developmentOnly 'org.springframework.boot:spring-boot-devtools'
     runtimeOnly 'com.h2database:h2:2.4.240'
     runtimeOnly 'org.postgresql:postgresql:42.7.13'
     testImplementation 'org.springframework.boot:spring-boot-starter-test'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+    // same version as the one on the test classpath, both are managed by Spring Boot
+    mockitoAgent('org.mockito:mockito-core') {
+        transitive = false
+    }
 
     errorprone 'com.google.errorprone:error_prone_core:2.50.0'
     errorprone 'com.uber.nullaway:nullaway:0.13.8'
@@ -60,6 +68,10 @@ dependencyManagement {
 
 tasks.named('test') {
     useJUnitPlatform()
+    // load Mockito's inline mock maker as an agent instead of letting it attach itself at runtime,
+    // which recent JDKs warn about and future ones will disallow
+    // <https://javadoc.io/doc/org.mockito/mockito-core/latest/org.mockito/org/mockito/Mockito.html#0.3>
+    jvmArgs "-javaagent:${configurations.mockitoAgent.asPath}"
 }
 
 // End-to-end tests against the built container image and its dependencies, started using Testcontainers.
