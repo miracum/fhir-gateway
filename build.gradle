@@ -68,7 +68,8 @@ tasks.named('test') {
 testing {
     suites {
         e2eTest(JvmTestSuite) {
-            // custom suites otherwise default to the Jupiter version bundled with Gradle, not the one managed by Spring Boot
+            // custom suites otherwise default to the Jupiter version bundled with Gradle,
+            // not the one managed by Spring Boot
             useJUnitJupiter(dependencyManagement.importedProperties['junit-jupiter.version'])
             dependencies {
                 implementation "ca.uhn.hapi.fhir:hapi-fhir-structures-r4:${hapiVersion}"
@@ -79,18 +80,17 @@ testing {
                 runtimeOnly 'ch.qos.logback:logback-classic'
                 runtimeOnly 'org.junit.platform:junit-platform-launcher'
             }
-            targets.configureEach {
-                testTask.configure {
-                    systemProperty 'e2e.anonymizationConfigPath', file('dev/anonymization.yaml').absolutePath
-                    // the image under test is an input not tracked by Gradle, so never consider the results up-to-date
-                    outputs.upToDateWhen { false }
-                    testLogging {
-                        events 'passed', 'skipped', 'failed'
-                        exceptionFormat = 'full'
-                    }
-                }
-            }
         }
+    }
+}
+
+tasks.named('e2eTest') {
+    systemProperty 'e2e.anonymizationConfigPath', file('dev/anonymization.yaml').absolutePath
+    // the image under test is an input not tracked by Gradle, so never consider the results up-to-date
+    outputs.upToDateWhen { false }
+    testLogging {
+        events 'passed', 'skipped', 'failed'
+        exceptionFormat = 'full'
     }
 }
 
