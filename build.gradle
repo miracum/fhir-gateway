@@ -62,6 +62,38 @@ tasks.named('test') {
     useJUnitPlatform()
 }
 
+// End-to-end tests against the built container image and its dependencies, started using Testcontainers.
+// Deliberately not wired into `check`/`build`, so they don't run as part of the regular (Docker) build.
+// Run explicitly via `./gradlew e2eTest`, setting FHIR_GATEWAY_IMAGE_NAME to the image to test.
+testing {
+    suites {
+        e2eTest(JvmTestSuite) {
+            // custom suites otherwise default to the Jupiter version bundled with Gradle, not the one managed by Spring Boot
+            useJUnitJupiter(dependencyManagement.importedProperties['junit-jupiter.version'])
+            dependencies {
+                implementation "ca.uhn.hapi.fhir:hapi-fhir-structures-r4:${hapiVersion}"
+                implementation "ca.uhn.hapi.fhir:hapi-fhir-client:${hapiVersion}"
+                implementation 'org.testcontainers:testcontainers'
+                implementation 'org.testcontainers:testcontainers-postgresql'
+                implementation 'org.assertj:assertj-core'
+                runtimeOnly 'ch.qos.logback:logback-classic'
+                runtimeOnly 'org.junit.platform:junit-platform-launcher'
+            }
+            targets.configureEach {
+                testTask.configure {
+                    systemProperty 'e2e.anonymizationConfigPath', file('dev/anonymization.yaml').absolutePath
+                    // the image under test is an input not tracked by Gradle, so never consider the results up-to-date
+                    outputs.upToDateWhen { false }
+                    testLogging {
+                        events 'passed', 'skipped', 'failed'
+                        exceptionFormat = 'full'
+                    }
+                }
+            }
+        }
+    }
+}
+
 jacocoTestReport {
     reports {
         csv.required = true
