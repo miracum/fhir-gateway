@@ -1,5 +1,23 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": ["github>miracum/.github//renovate/default", "schedule:quarterly"],
-  "ignoreDeps": ["ghcr.io/miracum/fhir-gateway"]
+  "extends": [
+    "github>miracum/.github//renovate/default",
+    "schedule:quarterly"
+  ],
+  "ignoreDeps": [
+    "ghcr.io/miracum/fhir-gateway"
+  ],
+  "customManagers": [
+    {
+      "description": "Update the container images used by the e2e tests",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^src/e2eTest/java/.+\\.java$/"
+      ],
+      "matchStrings": [
+        "\"(?<depName>[a-z0-9.-]+(?:/[a-z0-9._-]+)+):(?<currentValue>[^@\"\\s]+)@(?<currentDigest>sha256:[a-f0-9]{64})\""
+      ],
+      "datasourceTemplate": "docker"
+    }
+  ]
 }

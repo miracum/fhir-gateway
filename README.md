@@ -69,7 +69,7 @@ interactions.
 
 The Gateway only supports persisting resources that are HTTP POSTed as FHIR Bundles using
 the [update-as-create](https://www.hl7.org/fhir/http.html#upsert) semantics.
-See [bundle.json](tests/e2e/data/bundle.json) for an example.
+See [bundle.json](src/e2eTest/resources/bundle.json) for an example.
 
 ### DELETE
 
@@ -121,6 +121,23 @@ Run the FHIR Gateway from your terminal:
 
 By default, this runs using Kafka as a source of FHIR resources to process. You can view the generated Kafka topics
 at <http://localhost:9000/ui/kafka/topic>.
+
+### Running the tests
+
+The unit tests run as part of the regular build, including the container image build:
+
+```sh
+./gradlew build
+```
+
+The end-to-end tests in [src/e2eTest](src/e2eTest) are run separately. They test a FHIR Gateway container image
+together with the LOINC converter, the FHIR Pseudonymizer, Vfps and PostgreSQL, all started via
+[Testcontainers](https://testcontainers.com/), so they require a running Docker daemon:
+
+```sh
+docker build -t fhir-gateway:e2e .
+FHIR_GATEWAY_IMAGE_NAME=fhir-gateway:e2e ./gradlew e2eTest
+```
 
 ## Database Tuning
 

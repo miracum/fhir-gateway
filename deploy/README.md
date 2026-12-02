@@ -13,5 +13,5 @@ podman-compose up
 Simply POST any FHIR resource to <http://localhost:8080/fhir/>:
 
 ```sh
-curl -d @../tests/e2e/data/bundle.json -H "Content-Type: application/fhir+json" -X POST http://localhost:8080/fhir
+curl -d @../src/e2eTest/resources/bundle.json -H "Content-Type: application/fhir+json" -X POST http://localhost:8080/fhir
 ```

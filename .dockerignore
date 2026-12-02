@@ -2,3 +2,4 @@
 !src
 !build.gradle
 !settings.gradle
+src/e2eTest
