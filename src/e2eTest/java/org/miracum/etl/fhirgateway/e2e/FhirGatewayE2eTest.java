@@ -47,7 +47,7 @@ class FhirGatewayE2eTest {
   private static final String VFPS_IMAGE =
       "ghcr.io/miracum/vfps:v1.10.2@sha256:1eb8d7a5fb6f35321173d60881cc3bfdf2966f710ae83847792b8bab7681ac66";
   private static final String FHIR_PSEUDONYMIZER_IMAGE =
-      "ghcr.io/miracum/fhir-pseudonymizer:v2.31.0@sha256:992d1f353892b88e761f91dd0fe5b151db38fc0328aadd7b2c82945b579edf82";
+      "ghcr.io/miracum/fhir-pseudonymizer:v3.3.0@sha256:b6b5dbfc7d695312f84d1aa2c64e747a8416cb2a49bb5f07e9735c7d8303c4dd";
   private static final String LOINC_CONVERTER_IMAGE =
       "ghcr.io/miracum/loinc-conversion:v1.16.36@sha256:718bc15d8d0eda9fa660891a22ccc4e0e44b34318edfe578a023a058b12d3187";
 
