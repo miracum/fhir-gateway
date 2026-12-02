@@ -43,13 +43,13 @@ class FhirGatewayE2eTest {
   // the dependency images are kept in sync with dev/docker-compose.gw-deps.yml. Renovate updates
   // them via the custom manager in .renovaterc.json, which expects the "name:tag@digest" form.
   private static final String POSTGRES_IMAGE =
-      "docker.io/library/postgres:18.3@sha256:7e32e9833a6fb1c92c32552794cb6ed569d51b445a54907d35fc112ef39684db";
+      "docker.io/library/postgres:18.6@sha256:e3d24f6906d0760bf4da0dae872415391ededefad23fd471c47dc53b0ddf3c42";
   private static final String VFPS_IMAGE =
-      "ghcr.io/miracum/vfps:v1.10.2@sha256:1eb8d7a5fb6f35321173d60881cc3bfdf2966f710ae83847792b8bab7681ac66";
+      "ghcr.io/miracum/vfps:v1.31.3@sha256:bce851b0b50539562cbd8de47712fafc71a18e5f4a94623d6db8c3ea05aeed46";
   private static final String FHIR_PSEUDONYMIZER_IMAGE =
-      "ghcr.io/miracum/fhir-pseudonymizer:v2.31.0@sha256:992d1f353892b88e761f91dd0fe5b151db38fc0328aadd7b2c82945b579edf82";
+      "ghcr.io/miracum/fhir-pseudonymizer:v2.38.0@sha256:d9d10c0ecab62da080730759d48176bb1512522e9fec4171367dda8849361fa8";
   private static final String LOINC_CONVERTER_IMAGE =
-      "ghcr.io/miracum/loinc-conversion:v1.16.36@sha256:718bc15d8d0eda9fa660891a22ccc4e0e44b34318edfe578a023a058b12d3187";
+      "ghcr.io/miracum/loinc-conversion:v1.16.38@sha256:6a4e30ca600c2b4341a80d8d2275c3957da00f3fab11b6ecf7418b829b800e51";
 
   private static final String GATEWAY_IMAGE_ENV = "FHIR_GATEWAY_IMAGE_NAME";
   private static final Duration STARTUP_TIMEOUT = Duration.ofMinutes(3);
