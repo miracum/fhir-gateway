@@ -55,7 +55,6 @@ import org.springframework.web.client.RestTemplate;
 public class AppConfig {
   private static final Logger LOG = LoggerFactory.getLogger(AppConfig.class);
 
-  private static final int MAX_IDLE_CONNECTIONS = 2;
   private static final int KEEP_ALIVE_DURATION_MILLISECONDS = 100;
 
   private static final Set<Integer> TRANSIENT_HTTP_STATUS_CODES = Set.of(502, 503, 504);
@@ -69,6 +68,7 @@ public class AppConfig {
       @Value("${features.use-load-balancer-optimized-connection-pool}")
           boolean useLoadBalancerConnectionPool,
       @Value("${features.use-fhir-client-request-compression}") boolean useRequestCompression,
+      @Value("${features.connection-pool-max-idle-connections}") int maxIdleConnections,
       FhirClientTimeoutConfig timeoutConfig) {
     var fhirContext = FhirContext.forR4();
 
@@ -76,7 +76,7 @@ public class AppConfig {
     if (useLoadBalancerConnectionPool) {
       connectionPool =
           new ConnectionPool(
-              MAX_IDLE_CONNECTIONS, KEEP_ALIVE_DURATION_MILLISECONDS, TimeUnit.MILLISECONDS);
+              maxIdleConnections, KEEP_ALIVE_DURATION_MILLISECONDS, TimeUnit.MILLISECONDS);
     }
 
     var clientBuilder =
