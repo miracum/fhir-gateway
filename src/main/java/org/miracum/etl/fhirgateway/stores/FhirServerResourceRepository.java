@@ -34,14 +34,15 @@ public class FhirServerResourceRepository implements FhirResourceRepository {
 
   @Override
   public void save(Bundle bundle) {
-    log.debug(
-        "Sending bundle {} with contents {}", bundle, fhirParser.encodeResourceToString(bundle));
+    // encoding the bundles is costly, so only done if they are actually logged
+    if (log.isDebugEnabled()) {
+      log.debug("Sending bundle with contents {}", fhirParser.encodeResourceToString(bundle));
+    }
 
     var response = retryTemplate.invoke(() -> client.transaction().withBundle(bundle).execute());
 
-    log.debug(
-        "Response for bundle {} with contents {}",
-        fhirParser.encodeResourceToString(bundle),
-        fhirParser.encodeResourceToString(response));
+    if (log.isDebugEnabled()) {
+      log.debug("Received response with contents {}", fhirParser.encodeResourceToString(response));
+    }
   }
 }
