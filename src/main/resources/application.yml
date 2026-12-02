@@ -134,4 +134,7 @@ app:
 
 features:
   use-load-balancer-optimized-connection-pool: false
+  # only used if use-load-balancer-optimized-connection-pool is enabled. Roughly the number of
+  # concurrent in-flight requests (e.g. KAFKA_CONSUMER_CONCURRENCY) plus some slack.
+  connection-pool-max-idle-connections: 50
   use-fhir-client-request-compression: false
