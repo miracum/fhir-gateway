@@ -4,16 +4,16 @@ import static net.logstash.logback.argument.StructuredArguments.kv;
 
 import ca.uhn.fhir.context.FhirContext;
 import ca.uhn.fhir.parser.IParser;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.google.common.base.Strings;
 import java.io.IOException;
-import java.util.Map;
+import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
 import java.util.Optional;
 import java.util.UUID;
 import org.hl7.fhir.r4.model.Bundle;
 import org.hl7.fhir.r4.model.Bundle.BundleType;
 import org.hl7.fhir.r4.model.Bundle.HTTPVerb;
 import org.hl7.fhir.r4.model.Resource;
+import org.miracum.etl.fhirgateway.processors.Bundles;
 import org.miracum.etl.fhirgateway.processors.ResourcePipeline;
 import org.miracum.etl.fhirgateway.stores.KafkaFhirResourceRepository;
 import org.slf4j.Logger;
@@ -29,7 +29,6 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RequestMethod;
 import org.springframework.web.bind.annotation.ResponseBody;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -44,6 +43,7 @@ public class FhirController {
   private final IParser fhirParser;
   private final ResourcePipeline pipeline;
   private final Optional<KafkaFhirResourceRepository> kafkaStore;
+  private final String capabilityStatement;
 
   @Autowired
   public FhirController(
@@ -53,14 +53,20 @@ public class FhirController {
     this.fhirParser = fhirContext.newJsonParser();
     this.pipeline = pipeline;
     this.kafkaStore = kafkaStore;
+    this.capabilityStatement = loadCapabilityStatement();
+  }
+
+  private static String loadCapabilityStatement() {
+    try {
+      return new ClassPathResource("static/fhir-metadata.json")
+          .getContentAsString(StandardCharsets.UTF_8);
+    } catch (IOException e) {
+      throw new UncheckedIOException("Failed to load the FHIR capability statement", e);
+    }
   }
 
   @PostMapping
   public ResponseEntity<String> postFhirRoot(@RequestBody String body) {
-    if (body == null) {
-      return new ResponseEntity<>(HttpStatus.BAD_REQUEST);
-    }
-
     var resource = fhirParser.parseResource(body);
 
     if (resource instanceof Bundle bundle) {
@@ -84,33 +90,24 @@ public class FhirController {
   }
 
   @GetMapping(value = "/metadata")
-  public Object getCapabilities() throws IOException {
-    var resource = new ClassPathResource("/static/fhir-metadata.json");
-    var mapper = new ObjectMapper();
-
-    return mapper.readValue(resource.getInputStream(), Object.class);
+  public String getCapabilities() {
+    return capabilityStatement;
   }
 
   @PostMapping(value = {"/{resourceType}", "/{resourceType}/{id}"})
   public ResponseEntity<String> postResource(@RequestBody String body) {
-    return handlePostPutResource(body, RequestMethod.POST);
+    return handlePostPutResource(body, HTTPVerb.POST);
   }
 
   @PutMapping(value = {"/{resourceType}", "/{resourceType}/{id}"})
   public ResponseEntity<String> putResource(@RequestBody String body) {
-    return handlePostPutResource(body, RequestMethod.PUT);
+    return handlePostPutResource(body, HTTPVerb.PUT);
   }
 
   @DeleteMapping(value = {"/{resourceType}/{id}"})
   public ResponseEntity<String> deleteResource(
       @PathVariable(value = "resourceType") String resourceType,
       @PathVariable(value = "id") String resourceId) {
-
-    if (Strings.isNullOrEmpty(resourceId) || Strings.isNullOrEmpty(resourceType)) {
-      log.error("resourceId or resourceType is empty.");
-      return new ResponseEntity<>(HttpStatus.BAD_REQUEST);
-    }
-
     var resourceUrl = String.format("%s/%s", resourceType, resourceId);
 
     var bundle = new Bundle();
@@ -122,33 +119,10 @@ public class FhirController {
     return ResponseEntity.ok(fhirParser.encodeResourceToString(processed));
   }
 
-  private ResponseEntity<String> handlePostPutResource(String body, RequestMethod method) {
-    if (body == null) {
-      log.debug("Request body is empty");
-      return new ResponseEntity<>(HttpStatus.BAD_REQUEST);
-    }
-
-    var httpMethodMap = Map.of(RequestMethod.POST, HTTPVerb.POST, RequestMethod.PUT, HTTPVerb.PUT);
-
+  private ResponseEntity<String> handlePostPutResource(String body, HTTPVerb method) {
     var resource = (Resource) fhirParser.parseResource(body);
 
-    Bundle bundle;
-    if (resource instanceof Bundle b) {
-      bundle = b;
-    } else {
-      bundle = new Bundle();
-      bundle.setType(BundleType.TRANSACTION);
-      bundle.setId(UUID.randomUUID().toString());
-      bundle
-          .addEntry()
-          .setResource(resource)
-          .setFullUrl(resource.getId())
-          .getRequest()
-          .setMethod(httpMethodMap.getOrDefault(method, HTTPVerb.PUT))
-          .setUrl(resource.getId());
-    }
-
-    var processed = pipeline.process(bundle);
+    var processed = pipeline.process(Bundles.of(resource, method));
     if (kafkaStore.isPresent()) {
       this.kafkaStore.get().save(processed);
     }

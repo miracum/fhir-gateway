@@ -8,8 +8,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
+import org.springframework.core.retry.RetryTemplate;
 import org.springframework.kafka.core.KafkaTemplate;
-import org.springframework.retry.support.RetryTemplate;
 import org.springframework.stereotype.Component;
 
 @Component
@@ -37,7 +37,7 @@ public class KafkaFhirResourceRepository implements FhirResourceRepository {
     var key = bundle.getEntry().stream().map(Bundle.BundleEntryComponent::getFullUrl).findFirst();
     if (key.isPresent()) {
       log.debug("writing bundle {} to {}", kv(key.get(), "key"), kv(topic, "topic"));
-      retryTemplate.execute(retryContext -> kafkaTemplate.sendDefault(key.get(), bundle));
+      retryTemplate.invoke(() -> kafkaTemplate.sendDefault(key.get(), bundle));
     } else {
       log.warn("no resource found in bundle");
     }

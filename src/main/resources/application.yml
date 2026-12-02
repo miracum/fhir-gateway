@@ -92,8 +92,6 @@ services:
   pseudonymizer:
     enabled: false
     url: ""
-    request-compression:
-      enabled: false
     client-timeouts:
       call: 120s
       read: 120s
