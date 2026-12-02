@@ -89,6 +89,9 @@ services:
       url: ""
       enabled: false
       failOnError: false
+      client-timeouts:
+        connect: 10s
+        read: 30s
   pseudonymizer:
     enabled: false
     url: ""

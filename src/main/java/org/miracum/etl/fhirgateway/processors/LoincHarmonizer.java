@@ -2,13 +2,12 @@ package org.miracum.etl.fhirgateway.processors;
 
 import static net.logstash.logback.argument.StructuredArguments.kv;
 
-import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.Metrics;
 import io.micrometer.core.instrument.Timer;
 import java.net.URI;
 import java.time.Duration;
-import java.util.HashMap;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import org.hl7.fhir.r4.model.Coding;
 import org.hl7.fhir.r4.model.Observation;
@@ -38,7 +37,6 @@ public class LoincHarmonizer {
           .register(Metrics.globalRegistry);
   private static final String CONVERSION_ERROR_METRIC_NAME =
       "fhirgateway.loinc.conversion.errors.total";
-  private static final HashMap<String, Counter> metricsLookup = new HashMap<>();
 
   private final RestTemplate restTemplate;
   private final URI loincConverterBaseUri;
@@ -65,9 +63,7 @@ public class LoincHarmonizer {
 
   private Observation harmonizeObservation(final Observation originalObservation) {
     var loincCode =
-        originalObservation.getCode().getCoding().stream()
-            .filter(obs -> obs.getSystem().equals(fhirSystems.loinc()))
-            .findFirst();
+        originalObservation.getCode().getCoding().stream().filter(this::isLoinc).findFirst();
 
     var harmonized = originalObservation.copy();
 
@@ -87,7 +83,7 @@ public class LoincHarmonizer {
         var conversion = result.get().conversion();
         harmonized.setValue(result.get().quantity());
         harmonized.getCode().getCoding().stream()
-            .filter(obs -> obs.getSystem().equals(fhirSystems.loinc()))
+            .filter(this::isLoinc)
             .findFirst()
             .ifPresent(
                 loinc -> {
@@ -126,11 +122,12 @@ public class LoincHarmonizer {
           kv("code", originalObservation.getValueQuantity().getCode()),
           exc);
 
-      var unitcode = originalObservation.getValueQuantity().getCode();
-      metricsLookup.putIfAbsent(
-          unitcode,
-          Metrics.globalRegistry.counter(CONVERSION_ERROR_METRIC_NAME, "unitcode", unitcode));
-      metricsLookup.get(unitcode).increment();
+      // the registry returns the already registered counter for the same name and tags
+      Metrics.counter(
+              CONVERSION_ERROR_METRIC_NAME,
+              "unitcode",
+              originalObservation.getValueQuantity().getCode())
+          .increment();
 
       if (this.failOnError) {
         throw exc;
@@ -140,6 +137,11 @@ public class LoincHarmonizer {
     }
 
     return harmonized;
+  }
+
+  // codings don't need to have a system, so it is compared null-safely
+  private boolean isLoinc(Coding coding) {
+    return Objects.equals(fhirSystems.loinc(), coding.getSystem());
   }
 
   private record HarmonizedQuantity(Quantity quantity, LoincConversion conversion) {}

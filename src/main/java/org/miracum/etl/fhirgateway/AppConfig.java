@@ -113,8 +113,13 @@ public class AppConfig {
   }
 
   @Bean
-  public RestTemplate restTemplate(RestTemplateBuilder builder) {
-    return builder.build();
+  public RestTemplate restTemplate(
+      RestTemplateBuilder builder,
+      @Value("${services.loinc.conversions.client-timeouts.connect}") Duration connectTimeout,
+      @Value("${services.loinc.conversions.client-timeouts.read}") Duration readTimeout) {
+    // without them, a hung LOINC conversion service would block processing forever, as the
+    // request would neither complete nor fail and so never be retried
+    return builder.connectTimeout(connectTimeout).readTimeout(readTimeout).build();
   }
 
   /** Retries calls to the pseudonymizer and the LOINC conversion service. */
