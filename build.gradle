@@ -25,6 +25,10 @@ ext {
     set('hapiVersion', '8.10.0')
 }
 
+configurations {
+    mockitoAgent
+}
+
 dependencies {
     implementation "ca.uhn.hapi.fhir:hapi-fhir-base:${hapiVersion}"
     implementation "ca.uhn.hapi.fhir:hapi-fhir-client:${hapiVersion}"
@@ -47,6 +51,10 @@ dependencies {
     runtimeOnly 'org.postgresql:postgresql:42.7.13'
     testImplementation 'org.springframework.boot:spring-boot-starter-test'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+    // same version as the one on the test classpath, both are managed by Spring Boot
+    mockitoAgent('org.mockito:mockito-core') {
+        transitive = false
+    }
 
     errorprone 'com.google.errorprone:error_prone_core:2.50.0'
     errorprone 'com.uber.nullaway:nullaway:0.13.8'
@@ -60,6 +68,10 @@ dependencyManagement {
 
 tasks.named('test') {
     useJUnitPlatform()
+    // load Mockito's inline mock maker as an agent instead of letting it attach itself at runtime,
+    // which recent JDKs warn about and future ones will disallow
+    // <https://javadoc.io/doc/org.mockito/mockito-core/latest/org.mockito/org/mockito/Mockito.html#0.3>
+    jvmArgs "-javaagent:${configurations.mockitoAgent.asPath}"
 }
 
 // End-to-end tests against the built container image and its dependencies, started using Testcontainers.
